@@ -46,7 +46,7 @@ const BRANDS = [
   [/nature'?s basket/, "Nature's Basket", 'groceries'], [/spencer'?s/, "Spencer's", 'groceries'],
   [/quick ?ride/, 'Quick Ride', 'cabs'], [/\buber/, 'Uber', 'cabs'], [/\bola\b|ani tech|olacabs/, 'Ola', 'cabs'], [/rapido|roppen/, 'Rapido', 'cabs'], [/namma yatri/, 'Namma Yatri', 'cabs'],
   [/blu\s?smart/, 'BluSmart', 'cabs'], [/\bmeru\b/, 'Meru', 'cabs'], [/metro rail|\b(dmrc|bmrcl|mmrda|hmrl|cmrl)\b|delhi metro|namma metro/, 'Metro', 'cabs'],
-  [/make\s?my\s?trip|\bmmt\b/, 'MakeMyTrip', 'travel'], [/ease\s?my\s?trip|\bemt\b/, 'EaseMyTrip', 'travel'], [/hosteller|zostel/, null, 'travel'], [/goibibo/, 'Goibibo', 'travel'], [/yatra online/, 'Yatra', 'travel'], [/clear\s?trip/, 'Cleartrip', 'travel'],
+  [/make\s?my\s?trip|\bmmt\b/, 'MakeMyTrip', 'travel'], [/ease\s?my\s?trip|\bemt\b/, 'EaseMyTrip', 'travel'], [/hosteller|zostel|^tfs\b|\bairport\b/, null, 'travel'], [/goibibo/, 'Goibibo', 'travel'], [/yatra online/, 'Yatra', 'travel'], [/clear\s?trip/, 'Cleartrip', 'travel'],
   [/ixigo/, 'ixigo', 'travel'], [/irctc|indian railway/, 'IRCTC', 'travel'], [/indigo|interglobe/, 'IndiGo', 'travel'], [/air india/, 'Air India', 'travel'],
   [/akasa/, 'Akasa Air', 'travel'], [/red\s?bus/, 'redBus', 'travel'], [/\boyo\b/, 'OYO', 'travel'], [/airbnb/, 'Airbnb', 'travel'], [/booking\.com/, 'Booking.com', 'travel'], [/agoda/, 'Agoda', 'travel'],
   [/amazon prime|prime video/, 'Amazon Prime', 'fun'], [/netflix/, 'Netflix', 'fun'], [/hotstar/, 'JioHotstar', 'fun'], [/spotify/, 'Spotify', 'fun'],
@@ -79,7 +79,7 @@ const BRANDS = [
   [/salon|parlou?r|\bspa\b/, null, 'beauty'],
   [/medical|pharma|\bhealth|chemist|hospital|clinic|diagnostic|dental|\bdr\.? |\bgym\b|fitness|\blab\b/, null, 'health'],
   [/\btaxi\b|\bcabs?\b|\bauto\b|rickshaw/, null, 'cabs'], [/\bhotels?\b|resort|airlines?|airways|travels?\b|tours?\b|holidays/, null, 'travel'],
-  [/fashion|garments?|textile|sarees?|jewell|footwear|electronics|mobiles?\b|furnitur|lifestyle|boutique|retail|\bdecor\b|stores?\b/, null, 'shopping'],
+  [/fashion|garments?|textile|sarees?|jewell|footwear|electronics|mobiles?\b|furnitur|lifestyle|boutique|retail|\bdecor\b|\bart of\b|handicraft|handloom|emporium|stores?\b/, null, 'shopping'],
   [/\bpark\b|museum|\bzoo\b|theatre|cinema/, null, 'fun'],
 ];
 
@@ -97,6 +97,7 @@ export function tidyName(raw) {
   s = s.replace(/[\s,*_-]+$/, '').trim();
   s = s.replace(/\s+bbps$/i, '');
   s = s.replace(/[\s,]+(private limited|pvt\.? ?ltd\.?|private|limited|ltd\.?|llp)$/i, '').trim() || s;   // nobody calls a shop "Private Limited"
+  if (/@/.test(raw) && !/[a-z]{2}/i.test(s)) return 'UPI ID ' + raw.trim();   // only a number before the @: the whole ID says more
   return s ? (s === s.toUpperCase() || s === s.toLowerCase() ? titled(s) : s) : raw.trim();
 }
 
@@ -111,7 +112,7 @@ const TYPES = [
   [/starbucks|coffee|\bcafe\b|chaayos|blue tokai|\btea\b|chai\b/, 'Cafe'], [/pizza|domino/, 'Pizza place'], [/gelato|ice ?cream/, 'Ice cream shop'], [/bakery|bakers|sweets|namkeen|haldiram|pop ?corn/, 'Snacks and sweets'], [/restaurant|kitchen|dhaba|biryani|udupi|\bdosa\b|kfc|mcdonald|burger|subway/, 'Restaurant'],
   [/\bmilk\b|dairy|\bdudh\b|\bdahi\b|country delight/, 'Milk and dairy'], [/vegetable|fruit/, 'Fruit and vegetables'], [/smart bazaar|d ?mart|super ?market|reliance fresh|spencer/, 'Supermarket'], [/kirana|provision|general store|grocer/, 'Grocery shop'],
   [/quick ride/, 'Carpool app'], [/metro\b(?! brands)/, 'Metro train'], [/uber|\bola\b|rapido|namma yatri|blusmart|meru|taxi|\bcabs?\b|rickshaw|\bauto\b/, 'Cab or auto'],
-  [/airlines?|airways|akasa|indigo|air india/, 'Airline'], [/hosteller|zostel|hotels?\b|resort|\boyo\b|airbnb/, 'Hotel or hostel'], [/irctc/, 'Railways'], [/easemytrip|makemytrip|goibibo|cleartrip|ixigo|yatra|booking\.com|agoda|travels?\b|tours?\b/, 'Travel booking'],
+  [/airlines?|airways|akasa|indigo|air india/, 'Airline'], [/^tfs\b|\bairport\b/, 'Airport lounge or shop'], [/hosteller|zostel|hotels?\b|resort|\boyo\b|airbnb/, 'Hotel or hostel'], [/irctc/, 'Railways'], [/easemytrip|makemytrip|goibibo|cleartrip|ixigo|yatra|booking\.com|agoda|travels?\b|tours?\b/, 'Travel booking'],
   [/snabbit|pronto/, 'House help app'], [/mygate/, 'Housing society app'], [/plumb|carpenter/, 'Home repairs'], [/laundry|dry ?clean/, 'Laundry'],
   [/nykaa/, 'Beauty shop'], [/salon|parlou?r|\bspa\b|urban company/, 'Salon'], [/plazza|1mg|pharm|apollo|medplus|netmeds|medical|chemist/, 'Medicine shop'], [/hospital|clinic|\bdr\b|practo|dental/, 'Doctor or clinic'], [/diagnostic|\blab\b/, 'Medical tests'], [/\bgym\b|fitness|cult\.fit/, 'Gym'],
   [/parking|wheeler/, 'Parking'], [/fuel|petrol|indianoil|\bshell\b|filling station/, 'Petrol pump'], [/fastag/, 'Road toll'], [/electric|bescom|tata power/, 'Electricity'], [/airtel|\bjio\b|\bvi\b|bsnl|recharge|broadband|fibernet/, 'Phone or internet'], [/euronet|bbps|bill ?desk/, 'Bill payment service'],
@@ -326,7 +327,7 @@ export function ideas(rows, prev, inr, before) {
   const quick = of(t => /^(Blinkit|Zepto|Swiggy Instamart)$/.test(t.app || t.name));
   if (quick.n >= 5) out.push({ cat: 'groceries', save: 0, title: `${quick.n} quick grocery orders, ${inr(quick.sum)}`, body: `About ${inr(quick.sum / quick.n)} each time. One weekly list means fewer delivery fees and fewer extras in the basket.` });
   const small = of(t => t.amt < 200);
-  if (small.n >= 15) out.push({ cat: 'people', save: 0, title: `${small.n} small payments added up to ${inr(small.sum)}`, body: 'Each one was under ₹200, so they are easy to miss. Setting aside a fixed weekly amount for these keeps them in view.' });
+  if (small.n >= 15) out.push({ cat: 'people', all: true, save: 0, title: `${small.n} small payments added up to ${inr(small.sum)}`, body: 'Each one was under ₹200, so they are easy to miss. Setting aside a fixed weekly amount for these keeps them in view.' });
   if (prev) {
     const now = {}; rows.forEach(t => now[t.cat] = (now[t.cat] || 0) + t.amt);
     Object.keys(now).filter(c => !['rent', 'family', 'home', 'loans', 'other', 'people', 'fees'].includes(c) && prev[c] > 0 && now[c] - prev[c] > 500 && now[c] > prev[c] * 1.25)

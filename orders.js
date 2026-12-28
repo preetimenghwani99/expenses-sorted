@@ -62,7 +62,7 @@ export function matchOrders(tx, orders) {
     if (part && (o.kind !== 'flight' || !o.total || Object.values(out).includes(o))) continue;
     let best = null, gap = Infinity;
     for (const t of tx) {
-      if (t.dir !== 'out' || taken.has(t.id) || !FITS[o.kind]?.test(t.raw)) continue;
+      if (t.dir !== 'out' || taken.has(t.id) || !(FITS[o.kind]?.test(t.raw) || (o.total > 0 && !part && /^ecom@/i.test(t.raw)))) continue;   // ecom@: the bank did not name the shop
       if (part ? t.amt >= o.total || t.amt < o.total * .6 : o.total > 0 && Math.abs(t.amt - o.total) > 1) continue;
       const hours = (o.at - when(t)) / 36e5, slack = t.time ? 0 : 13;
       if (part && (!t.time || Math.abs(hours) > .25)) continue;

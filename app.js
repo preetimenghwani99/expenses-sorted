@@ -6,7 +6,7 @@ import { readOrder, matchOrders, ORDERS } from './orders.js';
 
 const $ = s => document.querySelector(s), view = $('#view'), dlg = $('#dlg');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const inr = n => (n < 0 ? '−' : '') + '₹' + Math.abs(Math.round(n)).toLocaleString('en-IN');
+const inr = n => { const a = Math.abs(n), few = a >= .005 && a < 1; return (n < 0 && a >= .005 ? '−' : '') + '₹' + (few ? a.toFixed(2) : Math.round(a).toLocaleString('en-IN')); };
 const MONTHS = 'January February March April May June July August September October November December'.split(' ');
 const monthName = m => m === 'all' ? 'All months' : `${MONTHS[+m.slice(5) - 1]} ${m.slice(0, 4)}`;
 const dayName = d => `${+d.slice(8)} ${MONTHS[+d.slice(5, 7) - 1].slice(0, 3)}`;
@@ -19,8 +19,8 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 // ---------- saved data (this phone only) ----------
 const KEY = 'paisa-trail'; // the app's first name: changing this would lose everyone's saved payments
-const blank = () => ({ v: 1, tx: [], rules: {}, one: {}, files: [], notRent: {}, notes: {}, limit: 0, orders: {}, mail: null });
-let S = blank(), demo = false, month = null, pieBy = 'daily', by = 'place', find = '';
+const blank = () => ({ v: 1, tx: [], rules: {}, one: {}, files: [], notRent: {}, notes: {}, limit: 0, orders: {}, split: {}, mail: null });
+let S = blank(), demo = false, month = null, pieBy = 'daily', by = 'place', find = '', came = '#home';
 try { S = { ...blank(), ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { /* unreadable or blocked storage: start empty */ }
 function save() {
   if (demo) return true;
@@ -33,13 +33,16 @@ let rows = [];
 function refresh() {
   const src = demo ? sample() : S.tx, dup = doubles(src), ov = overlaps(src), orders = demo ? sampleOrders(src) : matchOrders(src.filter(t => !dup.has(t.id) && !ov.dup.has(t.id)), S.orders);
   const paidBefore = t => src.filter(o => o.dir === 'out' && o.amt === t.amt && o.date <= t.date && Date.parse(t.date) - Date.parse(o.date) <= 60 * 864e5 && keyOf(identify(o.raw, o.src, o.kind).name) === keyOf(identify(t.raw, t.src, t.kind).name)).at(-1);
+  const clock = t => Date.parse(`${t.date}T${t.time}:00`);
+  // The exact amount coming back within half an hour of a payment is that payment failing, whatever name the bank gives.
+  const failed = t => t.dir === 'in' && t.src === 'upi' && t.amt >= 1 && /^\d\d:\d\d$/.test(t.time) ? src.filter(o => o.dir === 'out' && o.src === 'upi' && o.acct === t.acct && o.amt === t.amt && clock(t) - clock(o) >= 0 && clock(t) - clock(o) <= 18e5).at(-1) : null;
   rows = src.map(t => {
-    const who = identify(t.raw, t.src, t.kind), o = orders[t.id];
+    const undo = failed(t), from = undo || t, who = identify(from.raw, from.src, from.kind), o = orders[t.id];
     // An order email names the real restaurant, or tells that it was groceries.
-    const app = o?.kind === 'grocery' ? o.title : who.name, name = o ? o.title : who.name, key = keyOf(name), ruled = S.rules[key] || S.rules[keyOf(who.name)];
-    let cat = S.one[t.id] || ruled || (o?.kind === 'grocery' ? 'groceries' : who.cat);
+    const app = o?.kind === 'grocery' ? o.title : o && !who.sure ? 'Swiggy' : who.name, known = o && identify(o.title, 'card'), name = !o ? who.name : known.sure ? known.name : o.title, key = keyOf(name), ruled = S.rules[key] || S.rules[keyOf(who.name)];
+    let cat = S.one[t.id] || ruled || (o ? { grocery: 'groceries', food: 'food', dineout: 'food' }[o.kind] || 'travel' : who.cat);
     // Money from a person is only taken off when it is plainly a return: the owner said so, or the same person sent back the exact amount.
-    const fromPerson = t.dir === 'in' && t.src === 'upi' && !who.sure, same = fromPerson && !S.one[t.id] && paidBefore(t);
+    const fromPerson = t.dir === 'in' && t.src === 'upi' && !who.sure, same = fromPerson && !S.one[t.id] && (undo || paidBefore(t));
     if (same) cat = S.one[same.id] || cat;
     let skip = '';
     if (dup.has(t.id)) skip = 'Also in your Google Pay statement';
@@ -95,15 +98,15 @@ const lookUp = t => canLook(t) ? `<a class="look" href="https://www.google.com/s
 const vague = t => t.what && !t.order && t.amt > 0 && !t.note;
 const question = t => t.what === 'Restaurant bill' ? 'Which restaurant?' : t.cat === 'travel' ? 'Where did you go?' : 'What was this for?';
 const line = (...parts) => parts.filter(Boolean).map(esc).join(' · ');
-const under = (t, named) => `<small>${line(t.note && named ? t.name : '', t.what || (named ? kindOf(t) : ''), t.amt < 0 ? 'Money back' : '', paidOn(t))}${vague(t) ? `<br><em>＋ ${question(t)}</em>` : ''}</small>`;
+const under = (t, named) => `<small>${line(t.note && named ? t.name : '', t.what || (named ? kindOf(t) : ''), t.amt < 0 ? 'Money back' : '', paidOn(t), S.split[t.id] ? '✓ Splitwise' : '')}${vague(t) ? `<br><em>＋ ${question(t)}</em>` : ''}</small>`;
 /** One person or shop. With several payments, tapping opens the list of each one right there. */
 const payeeRow = (p, max, list) => {
   const mine = list.filter(t => t.key === p.k).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0), one = mine[0], c = CATS[p.cat], money = `<b class="${p.sum < 0 ? 'back' : ''}">${inr(p.sum)}</b><u style="width:${Math.min(100, Math.max(2, p.sum / max * 100))}%"></u>`;
   if (mine.length === 1) return `<li><button data-edit="${esc(one.id)}" style="--c:${c.color}"><i>${c.icon}</i><span class="nm">${esc(one.note || p.name)}${under(one, true)}</span>${money}</button></li>`;
   return `<li><details data-k="${esc(p.k)}" style="--c:${c.color}"><summary><i>${c.icon}</i><span class="nm">${esc(p.name)}<small>${line(kindOf(one), plural(p.n, 'payment'))}, tap to see each</small></span>${money}</summary>
-    <ul>${mine.map(t => `<li><button data-edit="${esc(t.id)}"><span class="nm">${esc(t.note || paidOn(t))}${t.note ? under(t) : t.what || t.amt < 0 ? `<small>${line(t.what, t.amt < 0 ? 'Money back' : '')}${vague(t) ? `<br><em>＋ ${question(t)}</em>` : ''}</small>` : ''}</span><b class="${t.amt < 0 ? 'back' : ''}">${inr(t.amt)}</b></button></li>`).join('')}</ul><a class="more" href="#place-${encodeURIComponent(p.k)}">See other months</a></details></li>`;
+    <ul>${mine.map(t => `<li><button data-edit="${esc(t.id)}"><span class="nm">${esc(t.note || paidOn(t))}${t.note ? under(t) : t.what || t.amt < 0 || S.split[t.id] ? `<small>${line(t.what, t.amt < 0 ? 'Money back' : '', S.split[t.id] ? '✓ Splitwise' : '')}${vague(t) ? `<br><em>＋ ${question(t)}</em>` : ''}</small>` : ''}</span><b class="${t.amt < 0 ? 'back' : ''}">${inr(t.amt)}</b></button></li>`).join('')}</ul><a class="more" href="#place-${encodeURIComponent(p.k)}">See other months</a></details></li>`;
 };
-const pay = t => `<li><button data-edit="${esc(t.id)}" style="--c:${CATS[t.cat].color}"><i>${CATS[t.cat].icon}</i><span class="nm">${esc(t.note || t.name)}${t.skip ? `<small>${esc(paidOn(t))}<br>${esc(t.skip)}</small>` : under(t, true)}</span><b class="${t.amt < 0 ? 'back' : ''}">${inr(t.amt)}</b></button></li>`;
+const pay = t => `<li><button data-edit="${esc(t.id)}" style="--c:${CATS[t.cat].color}"><i>${CATS[t.cat].icon}</i><span class="nm">${esc(t.note || t.name)}${t.skip ? `<small>${esc(paidOn(t))}<br>${esc(t.skip)}</small>` : under(t, true)}</span><b class="${t.amt < 0 ? 'back' : ''}">${t.skip === 'Money you received' ? '+' + inr(-t.amt) : inr(t.amt)}</b></button></li>`;
 /** The pie. Slices keep their category's colour; the smallest ones share a grey slice, so none is too thin to see. */
 function pie(cats, total) {
   const big = cats.filter((c, i) => i < 7 && c.sum / total >= .02), rest = cats.slice(big.length), R = 38, W = 21;
@@ -120,7 +123,7 @@ function pie(cats, total) {
 const top = (title, back = '#home') => `<header class="bar"><a href="${back}" aria-label="Back">←</a><h1>${title}</h1></header>`;
 const demoNote = () => demo ? `<p class="demo">These are made-up sample payments. <button data-act="leave">Start with mine</button></p>` : '';
 
-const QUICK = [['cabs', 'Cab or auto'], ['food', 'Food'], ['groceries', 'Groceries'], ['stationery', 'Stationery'], ['shopping', 'Shopping'], ['health', 'Medicine'], ['home', 'House help'], ['family', 'Family'], ['self', 'My own account']];
+const QUICK = [['cabs', 'Cab or auto'], ['food', 'Food'], ['groceries', 'Groceries'], ['stationery', 'Stationery'], ['shopping', 'Shopping'], ['health', 'Medicine'], ['home', 'House help'], ['family', 'Family'], ['rent', 'Rent'], ['self', 'My own account']];
 const unsorted = () => group(spent().filter(t => !t.sure && ['people', 'other'].includes(t.cat)), t => t.key).filter(p => p.sum > 0);
 /** Seven bars, one per day, ending today. Only for the running month. */
 function week() {
@@ -187,7 +190,7 @@ const screens = {
     if (!CATS[k]) return screens.home();
     const list = spent().filter(t => t.cat === k), total = sum(list), places = group(list, t => t.key), c = CATS[k];
     const byAmount = [...list].sort((a, b) => b.amt - a.amt);
-    return `<header class="hero cat" style="--c:${c.color}"><div><a href="#home" aria-label="Back">←</a>${monthPicker()}</div><h1><em>${c.icon} ${esc(c.name)}</em>${inr(total)}</h1><p>You paid ${places.length === 1 ? 'one person or shop' : `${places.length} people and shops`}</p></header>${demoNote()}
+    return `<header class="hero cat" style="--c:${c.color}"><div><a href="${came}" aria-label="Back">←</a>${monthPicker()}</div><h1><em>${c.icon} ${esc(c.name)}</em>${inr(total)}</h1><p>${!places.length ? 'No payments' : 'You paid '}${!places.length ? '' : places.length === 1 ? 'one person or shop' : `${places.length} people and shops`}</p></header>${demoNote()}
       ${list.length ? `<div class="seg" role="group" aria-label="List by"><button data-by="place" aria-pressed="${by === 'place'}">Who I paid</button><button data-by="pay" aria-pressed="${by === 'pay'}">Every payment</button></div>
       <section><p class="lead">Biggest first</p><ol class="rows">${by === 'place' ? places.map(p => payeeRow(p, places[0].sum, list)).join('') : byAmount.map(pay).join('')}</ol></section>` : '<p class="empty">Nothing here for this month.</p>'}`;
   },
@@ -205,14 +208,14 @@ const screens = {
   ideas() {
     const prev = comparable(), totals = {}; prev?.rows.forEach(t => totals[t.cat] = (totals[t.cat] || 0) + t.amt);
     const list = spent(), r = month === 'all' ? { list: [], total: 0 } : ideas(list, prev && totals, inr, prev?.label);
-    return `<header class="hero save"><div>${monthPicker()}</div><h1><em>You could have kept about</em>${inr(r.total)}<small>this month</small></h1><p>Based on what you actually paid</p></header>${demoNote()}
-      <section class="tips">${month === 'all' ? '<p class="lead">Pick one month above to see ideas for it.</p>' : r.list.length ? r.list.map(i => `<article style="--c:${CATS[i.cat].color}"><h2>${CATS[i.cat].icon} ${esc(i.title)}</h2><p>${esc(i.body)}</p><p class="go">${i.save ? `<b>Up to ${inr(i.save)}</b>` : ''}<a href="#cat-${i.cat}">See the payments</a></p></article>`).join('') : '<p class="lead">Nothing stands out this month. Ideas appear when rides, food orders, fees or subscriptions add up, or when a category jumps.</p>'}</section>`;
+    return `<header class="hero save"><div>${monthPicker()}</div>${month === 'all' ? '<h1><em>Ways to save</em></h1>' : `<h1><em>You could have kept about</em>${inr(r.total)}<small>${month === localIso().slice(0, 7) ? 'this month' : 'in ' + MONTHS[+month.slice(5) - 1]}</small></h1><p>Based on what you actually paid</p>`}</header>${demoNote()}
+      <section class="tips">${month === 'all' ? '<p class="lead">Pick one month above to see ideas for it.</p>' : r.list.length ? r.list.map(i => `<article style="--c:${CATS[i.cat].color}"><h2>${CATS[i.cat].icon} ${esc(i.title)}</h2><p>${esc(i.body)}</p><p class="go">${i.save ? `<b>Up to ${inr(i.save)}</b>` : ''}<a href="${i.all ? '#all' : '#cat-' + i.cat}">See the payments</a></p></article>`).join('') : '<p class="lead">Nothing stands out this month. Ideas appear when rides, food orders, fees or subscriptions add up, or when a category jumps.</p>'}</section>`;
   },
 
   all() {
     return `${top('All payments')}${demoNote()}<div class="pad tools">${monthPicker()}<label><span class="sr">Search</span><input id="find" type="search" placeholder="Search a name or amount" value="${esc(find)}"></label></div><section><ol class="rows" id="found">${found()}</ol></section>`;
   },
-  skipped: () => `${top('Not counted as spending')}<div class="pad">${monthPicker()}</div><section><p class="lead">These moved money without spending it, or appear twice. Tap one to change that.</p><ol class="rows">${inMonth().filter(t => t.skip).map(pay).join('')}</ol></section>`,
+  skipped: () => `${top('Not counted as spending')}<div class="pad">${monthPicker()}</div><section><p class="lead">These moved money without spending it, or appear twice. Tap one to see more.</p><ol class="rows">${inMonth().filter(t => t.skip).map(pay).join('')}</ol></section>`,
 
   connect() {
     if (S.mail?.url) return `${top('Gmail connection', '#add')}<section><div class="res"><p class="ok">✓ Connected</p><p id="prog">${syncing || S.mail.resume ? progress() : S.mail.last ? `Last checked ${ago(S.mail.last)}. ${plural(S.tx.filter(t => t.via === 'mail').length, 'payment')} picked up.` : 'Not checked yet.'}</p>${S.mail.error ? `<p class="warn">${esc(S.mail.error)}</p>` : ''}</div>
@@ -241,11 +244,11 @@ const screens = {
     ${!demo && S.tx.length ? `<section><h2>Keep a copy</h2><p class="lead">Your data lives only on this phone. Save a backup now and then, especially before changing phones.</p><div class="two"><button class="btn plain" data-act="backup">Save backup</button><button class="btn plain" data-act="restore">Load backup</button><button class="btn plain danger" data-act="wipe">Delete everything</button></div></section>` : `<div class="pad"><button class="btn plain" data-act="restore">Load a backup</button></div>`}`,
 };
 const found = () => {
-  const q = find.trim().toLowerCase(), list = inMonth().filter(t => !q || `${t.name} ${t.note} ${t.raw} ${t.order ? t.order.area + ' ' + t.order.items.map(i => i.n).join(' ') : ''} ${CATS[t.cat].name} ${Math.abs(t.amt)}`.toLowerCase().includes(q));
+  const q = find.trim().toLowerCase(), num = /^[₹\d,.\s]+$/.test(q) ? q.replace(/[₹,\s]/g, '') : q, has = t => !q || `${t.name} ${t.note} ${t.raw} ${t.order ? t.order.area + ' ' + t.order.items.map(i => i.n).join(' ') : ''} ${CATS[t.cat].name} ${Math.abs(t.amt)}`.toLowerCase().includes(num), list = inMonth().filter(has), more = q && month !== 'all' ? rows.filter(has).length - list.length : 0;
   // A heading for each day, with what was spent that day. Payments that do not count are listed but not added.
   const totals = {}; for (const t of list) totals[t.date] = (totals[t.date] || 0) + (t.skip ? 0 : t.amt);
   let last = '';
-  return list.slice(0, 300).map(t => { const day = esc(paidOn({ date: t.date, time: '' })), head = t.date === last ? '' : `<li class="day"><span>${day}</span><b>${inr(totals[t.date])}</b></li>`; last = t.date; return head + pay(t).replace(day + ', ', '').replace(' · ' + day, ''); }).join('') + (list.length > 300 ? `<li class="lead">Showing the first 300 of ${list.length}. Search or pick a month to narrow it down.</li>` : '') || '<li class="lead">No payments match.</li>';
+  return (list.slice(0, 300).map(t => { const day = esc(paidOn({ date: t.date, time: '' })), head = t.date === last ? '' : `<li class="day"><span>${day}</span><b>${inr(totals[t.date])}</b></li>`; last = t.date; return head + pay(t).replace(day + ', ', '').replace(' · ' + day, ''); }).join('') + (list.length > 300 ? `<li class="lead">Showing the first 300 of ${list.length}. Search or pick a month to narrow it down.</li>` : '') || `<li class="lead">No payments match${month === 'all' ? '' : ' in ' + monthName(month)}.</li>`) + (more ? `<li class="lead"><button class="btn plain" data-act="everywhere">See ${more} more in other months</button></li>` : '');
 };
 
 function draw(keep) {
@@ -253,6 +256,7 @@ function draw(keep) {
   let h = location.hash.slice(1) || 'home', arg = '';
   const m = h.match(/^(cat|place)-(.*)$/); if (m) { h = m[1]; try { arg = decodeURIComponent(m[2]); } catch { h = 'home'; } }
   if (!screens[h]) h = 'home';
+  if (['home', 'cats', 'ideas'].includes(h)) came = '#' + h;
   if (!rows.length && !['add', 'connect'].includes(h)) h = S.mail?.url ? 'connect' : 'welcome';
   const open = keep ? [...view.querySelectorAll('details[open]')].map(d => d.dataset.k) : [];
   view.innerHTML = screens[h](arg);
@@ -291,17 +295,34 @@ function bill(t) {
   const rest = Math.abs(t.amt) - items.reduce((a, i) => a + i.amt, 0);
   return `<h3>What you ordered</h3><ul class="bill">${items.map(i => `<li><span>${i.q > 1 ? i.q + ' × ' : ''}${esc(i.n)}</span><b>${inr(i.amt)}</b></li>`).join('')}${Math.abs(rest) >= 1 ? `<li><span>${rest > 0 ? 'Delivery, fees and taxes' : 'Discounts, after fees'}</span><b>${inr(rest)}</b></li>` : ''}</ul>`;
 }
+/** Splitwise publishes no way to fill in its form, so the bill is copied, ready to paste, and its app is opened. */
+const canSplit = t => ['food', 'groceries'].includes(t.cat) && t.amt > 0 && !t.skip;
+const splitText = t => `${t.note || t.name} ${inr(t.amt)}`;
+function splitLink() {
+  const ua = navigator.userAgent;
+  // Without the app, or if it does not take the link, Android shows it in the Play Store, which has an Open button.
+  if (/Android/i.test(ua)) return `intent://secure.splitwise.com/applinks/#Intent;scheme=https;package=com.Splitwise.SplitwiseMobile;S.browser_fallback_url=${encodeURIComponent('https://play.google.com/store/apps/details?id=com.Splitwise.SplitwiseMobile')};end`;
+  return /iPhone|iPad/i.test(ua) ? 'https://secure.splitwise.com/applinks/' : 'https://secure.splitwise.com/';
+}
+const splitButton = t => !canSplit(t) ? '' : `<a class="btn split" data-split="${esc(t.id)}" href="${esc(splitLink())}" ${/Android/i.test(navigator.userAgent) ? '' : 'target="_blank" rel="noopener noreferrer"'}>${S.split[t.id] ? 'Open Splitwise again' : 'Add to Splitwise'}<small>Copies “${esc(splitText(t))}” for you to paste</small></a>${S.split[t.id] ? '<button class="btn plain" value="unsplit">Remove the Splitwise tick</button>' : ''}`;
+dlg.addEventListener('click', e => {
+  const a = e.target.closest('[data-split]'), t = a && rows.find(t => t.id === a.dataset.split); if (!t) return;
+  navigator.clipboard?.writeText(splitText(t)).catch(() => {});
+  S.split[t.id] = 1; save(); toast('Copied. In Splitwise, add an expense and paste.');
+  setTimeout(() => { if (dlg.open) dlg.close(''); draw(true); }, 400);   // after the link has opened
+});
 async function editPay(id) {
   const t = rows.find(t => t.id === id); if (!t) return;
   const fixed = ['payment', 'self'].includes(t.dir) || (t.dir === 'in' && t.skip) || /^(Also|Counted|Transfer)/.test(t.skip);
   const back = t.amt < 0, person = t.dir === 'in' && t.src === 'upi' && t.skip === 'Money you received'; let note = t.note;
   const note_ = `<label>${t.order ? 'Your note' : question(t)}<input id="note" maxlength="60" value="${esc(t.note)}" placeholder="${t.what === 'Restaurant bill' ? 'Name of the restaurant' : t.cat === 'travel' ? 'Such as Flight to Goa' : 'Add a short note'}" autocomplete="off"></label><button class="btn ${t.order ? 'plain' : ''}" value="note">Save</button>`;
-  const r = await ask(`<h2>${back ? 'Money back from' : 'You paid'} ${esc(t.name)}</h2><p class="amt">${inr(Math.abs(t.amt))}</p>
+  const r = await ask(`<h2>${back ? 'Money back from' : 'You paid'} ${esc(t.name)}</h2><p class="amt">${inr(Math.abs(t.amt))}</p>${splitButton(t)}
     ${t.order ? '' : note_}${bill(t)}<dl><dt>When</dt><dd>${esc(paidOn(t))}</dd>${t.order?.area ? `<dt>${t.order.kind === 'dineout' ? 'Where' : 'Trip'}</dt><dd>${esc(t.order.area)}</dd>` : ''}${kindOf(t) ? `<dt>Type</dt><dd>${esc(kindOf(t))}${lookUp(t)}</dd>` : ''}<dt>Category</dt><dd>${CATS[t.cat].icon} ${esc(CATS[t.cat].name)}</dd></dl>${t.order ? note_ : ''}
     ${person ? '<button class="btn plain" value="one">Take this off my spending</button>' : fixed ? `<p>${esc(t.skip)}. This is not counted as spending.</p>` : `<button class="btn plain" value="all">Change category for ${esc(t.name)}</button><button class="btn plain" value="one">Change only this payment</button>`}
     ${t.src === 'cash' ? '<button class="btn plain danger" value="del">Delete this payment</button>' : ''}<button class="btn plain" value="">Close</button><p><small>Bank record: ${esc(t.raw)}, ${esc(paidFrom(t))}${t.ref ? ', UPI ' + esc(t.ref) : ''}</small></p>`,
     () => { $('#note').oninput = e => { note = e.target.value.trim(); }; dlg.focus(); });
   if (r === 'note') { if (note) S.notes[id] = note; else delete S.notes[id]; save(); draw(true); return toast('Saved'); }
+  if (r === 'unsplit') { delete S.split[id]; save(); return draw(true); }
   if (r === 'all') return sortPlace(t.key);
   if (r === 'del') { S.tx = S.tx.filter(x => x.id !== id); save(); return draw(true); }
   if (r === 'one') { const c = await ask(`<h2>${person ? 'What was it for?' : 'Just this payment'}</h2>${person ? '<p>It will be taken off that category.</p>' : ''}${catButtons(t.cat)}`); if (CATS[c]) { S.one[id] = c; save(); draw(true); } }
@@ -345,7 +366,7 @@ async function readPdf(file) {
   task.destroy();
   return lines;
 }
-function leaveDemo() { if (demo) { demo = false; S.rules = kept.rules; S.one = kept.one; S.notRent = kept.notRent; S.notes = kept.notes; S.limit = kept.limit; } }
+function leaveDemo() { if (demo) { demo = false; S.rules = kept.rules; S.one = kept.one; S.notRent = kept.notRent; S.notes = kept.notes; S.limit = kept.limit; S.split = kept.split; } }
 let kept = {}, busy = false;
 
 async function addFiles(files) {
@@ -490,9 +511,10 @@ const copy = async (text, done) => { try { await navigator.clipboard.writeText(t
 } };
 
 const acts = {
+  everywhere() { month = 'all'; draw(true); },
   limit() { setLimit(); }, sync() { sync(true); }, link() { connect($('#link').value); }, copylink() { copy(linkCode(), 'Copied. Keep it private.'); },
   async unlink() { if (await sure('Disconnect Gmail?', 'New payments will stop arriving. The ones already here stay.', 'Disconnect') === 'yes') { S.mail = null; save(); draw(); } },
-  demo() { kept = { rules: S.rules, one: S.one, notRent: S.notRent, notes: S.notes, limit: S.limit }; S.notes = {}; S.limit = 0; S.rules = {}; S.one = {}; S.notRent = {}; demo = true; month = null; location.hash = '#home'; draw(); },
+  demo() { kept = { rules: S.rules, one: S.one, notRent: S.notRent, notes: S.notes, limit: S.limit, split: S.split }; S.split = {}; S.notes = {}; S.limit = 0; S.rules = {}; S.one = {}; S.notRent = {}; demo = true; month = null; location.hash = '#home'; draw(); },
   leave() { leaveDemo(); month = null; location.hash = '#add'; draw(); },
   pick() { $('#pick').click(); }, cash, restore() { $('#restore').click(); },
   backup() {
@@ -531,8 +553,9 @@ document.addEventListener('change', async e => {
       if (j.v !== 1 || !Array.isArray(j.tx) || !j.tx.every(t => /^\d{4}-\d\d-\d\d$/.test(t.date) && typeof t.raw === 'string' && t.amt > 0)) throw 0;
       if (S.tx.length && !demo && await sure('Replace what is here?', 'The backup will take the place of the payments on this phone.', 'Replace') !== 'yes') return;
       demo = false; S = { ...blank(), ...j, mail: S.mail }; for (const o of [S.rules, S.one]) for (const k in o) if (!CATS[o[k]]) delete o[k];
-      save(); month = null; location.hash = '#home'; draw(); toast('Backup loaded');
-    } catch { toast('That file is not a Expenses Sorted backup.'); }
+      if (S.mail) Object.assign(S.mail, { last: 0, ordersLast: 0, resume: null });   // read the mail again, for what came after the backup
+      save(); month = null; location.hash = '#home'; draw(); toast('Backup loaded'); sync();
+    } catch { toast('That file is not an Expenses Sorted backup.'); }
   }
 });
 document.addEventListener('input', e => { if (e.target.id === 'find') { find = e.target.value; $('#found').innerHTML = found(); } });
@@ -540,6 +563,8 @@ addEventListener('hashchange', () => location.hash.startsWith('#link-') ? arrive
 // Another tab saved something: show it here too, so an older copy never overwrites it.
 addEventListener('storage', e => { if (e.key === KEY && !demo && !syncing) { try { S = { ...blank(), ...JSON.parse(e.newValue || '{}') }; } catch { return; } if (!dlg.open && document.activeElement?.tagName !== 'INPUT') draw(true); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - (S.mail?.last || 0) > 12e4) sync(); });
+
+setInterval(() => { if (!document.hidden && !syncing && $('.pill')) $('.pill').outerHTML = syncPill(); }, 6e4);
 
 draw();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -1,5 +1,5 @@
 // Keeps the app working offline, and catches statements shared from Google Pay.
-const CACHE = 'paisa-v14', INBOX = 'paisa-inbox';
+const CACHE = 'paisa-v15', INBOX = 'paisa-inbox';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'parse.js', 'alerts.js', 'connector.js', 'orders.js', 'sample.js', 'manifest.webmanifest', 'vendor/pdf.min.js', 'vendor/pdf.worker.min.js', 'vendor/qrcode.js', 'vendor/baloo.woff2', 'vendor/baloo-rupee.woff2', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-180.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('paisa-') && k !== CACHE && k !== INBOX).map(k => caches.delete(k)))).then(() => self.clients.claim())));

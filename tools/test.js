@@ -92,4 +92,7 @@ assert.equal(one({ kind: 'food', total: 300 }, pt('late', '2026-06-10', '17:30',
 assert.equal(one({ kind: 'flight', total: 5000 }, pt('points', '2026-06-10', '12:58', 'GOIBIBO FLIGHT', 4200)), 'points');
 assert.equal(one({ kind: 'flight', total: 5000 }, pt('no', '2026-06-10', '10:58', 'GOIBIBO FLIGHT', 4200), pt('no2', '2026-06-10', '12:58', 'GOIBIBO FLIGHT', 900)), '');
 assert.equal(one({ kind: 'food', total: 300 }, pt('no', '2026-06-10', '12:50', 'SWIGGY FOOD', 280)), '');
+assert.equal(one({ kind: 'grocery', total: 300 }, pt('unnamed', '2026-06-10', '12:50', 'ecom@icici', 300)), 'unnamed');
+assert.equal(identify('1234@okaxis', 'upi').name, 'UPI ID 1234@okaxis');
+assert.deepEqual([identify('TFS SAMPLE AIRPORT SER', 'card').cat, identify('SAMPLE ART OF INDIA', 'card').cat, identify("Domino's Pizza", 'card').name], ['travel', 'shopping', "Domino's"]);
 console.log('Order checks passed');
