@@ -96,3 +96,29 @@ assert.equal(one({ kind: 'grocery', total: 300 }, pt('unnamed', '2026-06-10', '1
 assert.equal(identify('1234@okaxis', 'upi').name, 'UPI ID 1234@okaxis');
 assert.deepEqual([identify('TFS SAMPLE AIRPORT SER', 'card').cat, identify('SAMPLE ART OF INDIA', 'card').cat, identify("Domino's Pizza", 'card').name], ['travel', 'shopping', "Domino's"]);
 console.log('Order checks passed');
+
+// Refund emails: made-up shops' wording, amounts and dates.
+const { readRefund, matchRefunds } = await import('../refunds.js');
+const rm = (from, subject, text, when) => readRefund(om('r', from, subject, text, when));
+const ny = (amt, mode, word, when) => rm('Nykaa refunds <refunds@nykaa.com>', 'Refund for your Nykaa Fashion Order No. NYK-1-2', 'Dear Customer,\nWe have ' + word + ' the refund today and\nit will reflect in your account within 5-7.\nOrder No: NYK-1-2\nAmount: ' + amt + '\nRefund Mode: ' + mode + '\nLet us hang out?', when);
+const rz = (amt, when) => rm('Payments <no-reply@razorpay.com>', 'Refund successful for NYKAA', 'NYKAA\n₹' + amt + '\n Refund has been initiated\nRefund Id rfnd_X\nPayment Amount ₹ 3,000 . 00\nPayment Via\nme@okbank\nUpi\nRRN\nRefund reference number is', when);
+const my = (text, when) => rm('Myntra Updates <updates@myntra.com>', 'Your Myntra return request processed.', text, when);
+assert.deepEqual(ny('INR 1,250.5', 'UPI Account', 'initiated', '2026-06-10T10:00'), { shop: 'Nykaa', amt: 1250.5, how: 'upi', by: 'start', date: '2026-06-10' });
+assert.deepEqual(rz('1,250.50', '2026-06-10T09:00'), { shop: 'Nykaa', amt: 1250.5, how: 'upi', by: 'gateway', date: '2026-06-10' });
+assert.deepEqual(my('Return request completed\nRefund Processed\nReturn number: 1\nRefund amount : Rs. 725.00\nARN Number: 2', '2026-06-12T09:00'), { shop: 'Myntra', amt: 725, how: '', by: 'done', date: '2026-06-12' });
+assert.deepEqual(my("We've Initiated YourRefund\nRefund Amount\n₹ 725.00\nRefund initiated\nRefund To\nHDFC Credit Card ending in 1111\nPlease", '2026-06-10T09:00'), { shop: 'Myntra', amt: 725, how: 'card', by: 'start', date: '2026-06-10' });
+assert.equal(rm('refunds@nykaa.com.evil.example', 'Refund for your Nykaa Order No. 1', 'Amount: 5', '2026-06-10T09:00'), null);
+// The same order bought twice, once by card and once by UPI, with two parts of the same amount, and every part announced three times.
+const told = [], tell = r => told.push(r);
+for (const amt of ['500.25', '500.25', '800']) { tell(rz(amt, '2026-06-10T09:00')); for (const mode of ['UPI Account', 'Credit Card']) { tell(ny(amt, mode, 'initiated', '2026-06-10T10:00')); tell(ny(amt, mode, 'processed', '2026-06-13T10:00')); } }
+const inn = (id, src, amt, o) => ({ id, src, amt, dir: 'in', date: '2026-06-10', time: '', raw: 'NYKAA', acct: '', ...o }), cardIn = [inn('c1', 'card', 500.25), inn('c2', 'card', 500.25), inn('c3', 'card', 800)];
+let rf = matchRefunds(cardIn, told);
+assert.deepEqual([rf.due.map(r => r.how + r.amt).sort(), Object.keys(rf.came).sort(), rf.twice.size], [['upi500.25', 'upi500.25', 'upi800'], ['c1', 'c2', 'c3'], 0]);
+const hand = rf.due.find(r => r.amt === 800), mine = inn(hand.id, 'cash', 800, { via: 'refund' });
+assert.deepEqual(matchRefunds([...cardIn, mine], told).due.map(r => r.amt), [500.25, 500.25]);
+// The bank reports it later: counted once. A person sending the same amount is not the shop.
+rf = matchRefunds([...cardIn, mine, inn('u', 'upi', 800, { raw: 'pay.123@somebank', date: '2026-06-14' })], told);
+assert.deepEqual([[...rf.twice], rf.came.u?.shop, rf.due.length], [[hand.id], 'Nykaa', 2]);
+assert.equal(matchRefunds([...cardIn, inn('p', 'upi', 800, { raw: '99@okhdfcbank', kind: 'person' })], told).came.p, undefined);
+assert.equal(matchRefunds([...cardIn, inn('old', 'upi', 800, { date: '2026-04-01' })], told).due.length, 3);
+console.log('Refund checks passed');

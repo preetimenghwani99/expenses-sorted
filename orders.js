@@ -1,8 +1,8 @@
 // Turns one order or booking email into what was bought, and finds the payment it belongs to. No browser code in here.
 /** Raise this when the reading below improves, and the app reads earlier emails again. */
 export const ORDERS = 1;
-// Who may be read for orders and tickets. The connector script uses the same list.
-export const SHOPS = 'swiggy\\.in|instamart\\.in|zomato\\.com|blinkit\\.com|zepto(now)?\\.(com|co\\.in)|smartbuyoffers\\.co|easemytrip\\.com|goibibo\\.com|makemytrip\\.com|goindigo\\.in|airindiaexpress\\.com|airindia\\.com|travel-akasaair\\.in|irctc\\.co\\.in';
+// Who may be read for orders, tickets and refunds. The connector script uses the same list.
+export const SHOPS = 'swiggy\\.in|instamart\\.in|zomato\\.com|blinkit\\.com|zepto(now)?\\.(com|co\\.in)|smartbuyoffers\\.co|easemytrip\\.com|goibibo\\.com|makemytrip\\.com|goindigo\\.in|airindiaexpress\\.com|airindia\\.com|travel-akasaair\\.in|irctc\\.co\\.in|nykaa\\.com|nykaafashion\\.com|myntra\\.com|razorpay\\.com';
 
 const num = s => parseFloat(String(s).replace(/,/g, ''));
 const RS = '(?:₹|Rs\\.?|INR)\\s*';

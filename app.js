@@ -1,8 +1,9 @@
 import { CATS, identify, bought, typeOf, keyOf, readStatement, readCsv, withIds, doubles, itemsToLines, ideas, rentGuesses } from './parse.js';
-import { sample, sampleOrders } from './sample.js';
+import { sample, sampleOrders, sampleRefunds } from './sample.js';
 import { readAlert, overlaps, READER } from './alerts.js';
 import { MANIFEST, script } from './connector.js';
 import { readOrder, matchOrders, ORDERS } from './orders.js';
+import { readRefund, matchRefunds } from './refunds.js';
 
 const $ = s => document.querySelector(s), view = $('#view'), dlg = $('#dlg');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -19,7 +20,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 // ---------- saved data (this phone only) ----------
 const KEY = 'paisa-trail'; // the app's first name: changing this would lose everyone's saved payments
-const blank = () => ({ v: 1, tx: [], rules: {}, one: {}, files: [], notRent: {}, notes: {}, limit: 0, orders: {}, split: {}, mail: null });
+const blank = () => ({ v: 1, tx: [], rules: {}, one: {}, files: [], notRent: {}, notes: {}, limit: 0, orders: {}, refunds: {}, notDue: {}, split: {}, mail: null });
 let S = blank(), demo = false, month = null, pieBy = 'daily', by = 'place', find = '', came = '#home';
 try { S = { ...blank(), ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { /* unreadable or blocked storage: start empty */ }
 function save() {
@@ -29,25 +30,27 @@ function save() {
 }
 
 // ---------- working out what each payment is ----------
-let rows = [];
+let rows = [], due = [];   // due: refunds a shop says it sent, that no bank email has shown arriving
 function refresh() {
   const src = demo ? sample() : S.tx, dup = doubles(src), ov = overlaps(src), orders = demo ? sampleOrders(src) : matchOrders(src.filter(t => !dup.has(t.id) && !ov.dup.has(t.id)), S.orders);
+  const live = src.filter(t => !dup.has(t.id) && !ov.dup.has(t.id)), { due: owed, came: landed, twice } = matchRefunds(live, demo ? sampleRefunds() : S.refunds);
+  due = owed.filter(r => !S.notDue[r.id]);
   const paidBefore = t => src.filter(o => o.dir === 'out' && o.amt === t.amt && o.date <= t.date && Date.parse(t.date) - Date.parse(o.date) <= 60 * 864e5 && keyOf(identify(o.raw, o.src, o.kind).name) === keyOf(identify(t.raw, t.src, t.kind).name)).at(-1);
   const clock = t => Date.parse(`${t.date}T${t.time}:00`);
   // The exact amount coming back within half an hour of a payment is that payment failing, whatever name the bank gives.
   const failed = t => t.dir === 'in' && t.src === 'upi' && t.amt >= 1 && /^\d\d:\d\d$/.test(t.time) ? src.filter(o => o.dir === 'out' && o.src === 'upi' && o.acct === t.acct && o.amt === t.amt && clock(t) - clock(o) >= 0 && clock(t) - clock(o) <= 18e5).at(-1) : null;
   rows = src.map(t => {
-    const undo = failed(t), from = undo || t, who = identify(from.raw, from.src, from.kind), o = orders[t.id];
+    const undo = failed(t), from = undo || t, paid = !undo && landed[t.id], who = paid ? identify(paid.shop, 'card') : identify(from.raw, from.src, from.kind), o = orders[t.id];
     // An order email names the real restaurant, or tells that it was groceries.
     const app = o?.kind === 'grocery' ? o.title : o && !who.sure ? 'Swiggy' : who.name, known = o && identify(o.title, 'card'), name = !o ? who.name : known.sure ? known.name : o.title, key = keyOf(name), ruled = S.rules[key] || S.rules[keyOf(who.name)];
     let cat = S.one[t.id] || ruled || (o ? { grocery: 'groceries', food: 'food', dineout: 'food' }[o.kind] || 'travel' : who.cat);
     // Money from a person is only taken off when it is plainly a return: the owner said so, or the same person sent back the exact amount.
-    const fromPerson = t.dir === 'in' && t.src === 'upi' && !who.sure, same = fromPerson && !S.one[t.id] && (undo || paidBefore(t));
+    const fromPerson = t.dir === 'in' && t.src === 'upi' && !who.sure && !paid, same = fromPerson && !S.one[t.id] && (undo || paidBefore(t));
     if (same) cat = S.one[same.id] || cat;
     let skip = '';
     if (dup.has(t.id)) skip = 'Also in your Google Pay statement';
     else if (ov.own.has(t.id)) { cat = 'self'; skip = 'Transfer between your own accounts'; }
-    else if (ov.dup.has(t.id)) skip = 'Counted already from another alert or statement';
+    else if (ov.dup.has(t.id) || twice.has(t.id)) skip = 'Counted already from another alert or statement';
     else if (t.dir === 'payment') { cat = 'cardbill'; skip = 'Card bill payment'; }
     else if (t.dir === 'self') { cat = 'self'; skip = 'Transfer between your own accounts'; }
     // Money back from a shop lowers what was spent there. Money from a person is not an expense at all.
@@ -89,7 +92,7 @@ const paidOn = t => {
   return day + (h ? `, ${h[1] % 12 || 12}:${h[2]} ${h[1] < 12 ? 'am' : 'pm'}` : t.time ? ', ' + t.time.toLowerCase() : '');
 };
 /** Which of the owner's accounts the money left. Only shown when a payment is opened. */
-const paidFrom = t => t.src === 'cash' ? 'Cash' : (t.acct || 'UPI').replace(/^(.*?)( card)? (\d{3,4})$/i, (_, bank, card, n) => `${bank}${card || (/card$/i.test(bank) ? '' : ' account')} ending ${n}`);
+const paidFrom = t => t.via === 'refund' ? 'refund confirmed by you' : t.src === 'cash' ? 'Cash' : (t.acct || 'UPI').replace(/^(.*?)( card)? (\d{3,4})$/i, (_, bank, card, n) => `${bank}${card || (/card$/i.test(bank) ? '' : ' account')} ending ${n}`);
 const kindOf = t => t.type || (t.sure ? '' : t.kind === 'biz' || t.cat === 'other' ? 'Business, type not known yet' : t.kind === 'person' ? 'Person' : '');
 /** A company the app does not know can be looked up. Many small shops are paid under the owner's own name, so names that look like a person's get no link. */
 const canLook = t => !t.sure && t.cat === 'other' && !/^Online shop/.test(t.name) && (t.src === 'card' || !/\s/.test(t.name) || /\b(private|pvt|limited|ltd|llp|enterprises?|solutions|technologies|industries|services|traders|company)\b/i.test(t.raw));
@@ -152,6 +155,18 @@ function limitCard(all) {
   return `<button class="limit ${tone}" data-act="limit"><b>${left < 0 ? `${inr(-left)} over your limit` : `${inr(left)} ${now ? 'left' : 'under your limit'}`}</b><span>${now && left > 0 ? (days === 1 ? 'Today is the last day of the month' : `About ${inr(left / days)} a day for the next ${days} days`) : ''}</span><u><i style="width:${Math.min(100, used / max * 100)}%"></i></u><small>${inr(used)} of ${inr(max)}, without rent and family. Tap to change.</small></button>`;
 }
 
+/** Refunds a shop says it sent. They are only taken off once the bank reports the money, or the owner says it came. */
+const dueGroups = () => { const g = {}; for (const r of due) (g[r.shop + r.how + r.date.slice(0, 7)] ||= []).push(r); return Object.entries(g).map(([k, list]) => ({ k, list: list.sort((a, b) => b.amt - a.amt) })); };
+const paise = n => '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const dueCards = () => !due.length ? '' : `<section><h2>Did these reach you?</h2><p class="lead">The shop says it sent this money, but no bank email shows it arriving. It is not taken off yet.</p>${dueGroups().map(({ k, list }) => { const r = list[0], late = Date.now() - Date.parse(r.date) > 10 * 864e5, where = r.how === 'card' ? 'your card' : r.how === 'upi' ? 'your bank account by UPI' : 'you';
+  return `<article class="todo due"><h2>${esc(r.shop)}<b>${inr(sum(list))}</b></h2><p>Sent to ${where} on ${esc(dayName(list.map(r => r.date).sort()[0]))}${late ? '. It should have arrived by now' : ''}. Look for ${list.length > 1 ? 'these amounts' : 'this amount'} in your bank app${late ? ', and ask the shop if you cannot find ' + (list.length > 1 ? 'them' : 'it') : ''}.</p>
+    <ul>${list.map(r => `<li><b>${paise(r.amt)}</b>${list.length > 1 ? `<button data-got="${esc(r.id)}">This came</button>` : ''}</li>`).join('')}</ul><div><button data-gotall="${esc(k)}" style="--c:#6FD66B">✓ ${list.length > 1 ? 'All of it' : 'It'} reached me</button><button data-notdue="${esc(k)}">Stop asking</button></div></article>`; }).join('')}</section>`;
+function gotRefund(list) {
+  if (demo) return toast('This is sample data');
+  for (const r of list) if (!S.tx.some(t => t.id === r.id)) S.tx.push({ id: r.id, date: r.date, time: '', raw: r.shop, amt: r.amt, dir: 'in', src: 'cash', acct: 'Refund', ref: '', via: 'refund', file: '' });
+  if (save()) { draw(true); toast(`${inr(sum(list))} taken off your spending`); }
+}
+
 // ---------- screens ----------
 const screens = {
   welcome: () => `<section class="hello"><div class="blocks" aria-hidden="true"><i style="--c:#FF9A4D">🍜</i><i style="--c:#FFD23F">🚕</i><i style="--c:#FF8AC4">🛍️</i><i style="--c:#6FD66B">🥦</i><i style="--c:#93AAFF">🏠</i></div>
@@ -167,6 +182,7 @@ const screens = {
       ${seg(v)}${limitCard(all)}
       ${cats.length ? `<section><h2>Where it went</h2>${pie(cats, of)}${boxes(few, list, of)}${few.length < cats.length ? `<a class="btn plain" href="#cats">See all ${cats.length} categories</a>` : ''}</section>` : '<p class="empty">No spending in this month.</p>'}
       ${guess ? `<div class="ask"><p><b>Is ${esc(guess.name)} your landlord?</b> You pay them about ${inr(guess.amt)} every month.</p><button class="btn" data-rent="${esc(guess.key)}">Yes, it's rent</button><button class="btn plain" data-notrent="${esc(guess.key)}">No</button></div>` : ''}
+      ${due.length ? `<a class="nudge" href="#back"><span><b>${inr(sum(due))} refund to check</b>${esc([...new Set(due.map(r => r.shop))].join(' and '))} sent it. Did it reach you?</span><i>→</i></a>` : ''}
       ${todo.length ? `<a class="nudge" href="#sort"><span><b>${plural(todo.length, 'payee')} to sort</b>Tell me what ${inr(todo.reduce((a, p) => a + p.sum, 0))} was for</span><i>→</i></a>` : ''}
       ${week()}
       ${places.length ? `<section><h2>Where you paid the most</h2><ol class="rows">${places.map(p => payeeRow(p, places[0].sum, list)).join('')}</ol></section>` : ''}
@@ -178,7 +194,7 @@ const screens = {
   },
   back() {
     const got = inMonth().filter(t => t.dir === 'in'), off = got.filter(t => !t.skip), not = got.filter(t => t.skip === 'Money you received');
-    return `${top('Money that came back')}<div class="pad">${monthPicker()}</div><section><h2>Taken off your spending</h2>${off.length ? `<p class="lead">${inr(-sum(off))} in ${plural(off.length, 'refund')} and returns</p><ol class="rows">${off.map(pay).join('')}</ol>` : '<p class="lead">Nothing came back in this month.</p>'}</section>
+    return `${top('Money that came back')}<div class="pad">${monthPicker()}</div>${dueCards()}<section><h2>Taken off your spending</h2>${off.length ? `<p class="lead">${inr(-sum(off))} in ${plural(off.length, 'refund')} and returns</p><ol class="rows">${off.map(pay).join('')}</ol>` : '<p class="lead">Nothing came back in this month.</p>'}</section>
       ${not.length ? `<section><h2>Not taken off</h2><p class="lead">People sent you this. If it was for something you had paid for, tap it to take it off.</p><ol class="rows">${not.map(pay).join('')}</ol></section>` : ''}`;
   },
   sort() {
@@ -319,7 +335,7 @@ async function editPay(id) {
   const r = await ask(`<h2>${back ? 'Money back from' : 'You paid'} ${esc(t.name)}</h2><p class="amt">${inr(Math.abs(t.amt))}</p>${splitButton(t)}
     ${t.order ? '' : note_}${bill(t)}<dl><dt>When</dt><dd>${esc(paidOn(t))}</dd>${t.order?.area ? `<dt>${t.order.kind === 'dineout' ? 'Where' : 'Trip'}</dt><dd>${esc(t.order.area)}</dd>` : ''}${kindOf(t) ? `<dt>Type</dt><dd>${esc(kindOf(t))}${lookUp(t)}</dd>` : ''}<dt>Category</dt><dd>${CATS[t.cat].icon} ${esc(CATS[t.cat].name)}</dd></dl>${t.order ? note_ : ''}
     ${person ? '<button class="btn plain" value="one">Take this off my spending</button>' : fixed ? `<p>${esc(t.skip)}. This is not counted as spending.</p>` : `<button class="btn plain" value="all">Change category for ${esc(t.name)}</button><button class="btn plain" value="one">Change only this payment</button>`}
-    ${t.src === 'cash' ? '<button class="btn plain danger" value="del">Delete this payment</button>' : ''}<button class="btn plain" value="">Close</button><p><small>Bank record: ${esc(t.raw)}, ${esc(paidFrom(t))}${t.ref ? ', UPI ' + esc(t.ref) : ''}</small></p>`,
+    ${t.src === 'cash' ? `<button class="btn plain danger" value="del">${t.via === 'refund' ? 'It has not reached me after all' : 'Delete this payment'}</button>` : ''}<button class="btn plain" value="">Close</button><p><small>Bank record: ${esc(t.raw)}, ${esc(paidFrom(t))}${t.ref ? ', UPI ' + esc(t.ref) : ''}</small></p>`,
     () => { $('#note').oninput = e => { note = e.target.value.trim(); }; dlg.focus(); });
   if (r === 'note') { if (note) S.notes[id] = note; else delete S.notes[id]; save(); draw(true); return toast('Saved'); }
   if (r === 'unsplit') { delete S.split[id]; save(); return draw(true); }
@@ -485,7 +501,9 @@ async function readOrders(link) {
     for (let page = '', n = 0; n < 12; n++) {
       const r = await (await fetch(link.url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ key: link.key, kind: 'orders', since, page }) })).json();
       if (S.mail !== link || r.kind !== 'orders') return;   // disconnected, or a script from before orders
-      for (const m of r.mails) { const o = readOrder(m); if (o) S.orders[m.id] = o; }
+      // A newer script can find more kinds of email, so go back over the earlier ones once.
+      if ((r.v || 1) !== (link.script || 1)) { link.script = r.v || 1; link.ordersLast = 0; return readOrders(link); }
+      for (const m of r.mails) { const o = readOrder(m), back = readRefund(m); if (o) S.orders[m.id] = o; if (back) S.refunds[m.id] = back; }
       if (!(page = r.next)) { link.ordersLast = started; return; }
     }
   } catch { /* tried again at the next check */ }
@@ -538,6 +556,14 @@ document.addEventListener('click', async e => {
   else if (d.quick) { const n = rows.find(t => t.key === d.key)?.name; S.rules[d.key] = d.quick; save(); draw(true); toast(`${n} is now in ${CATS[d.quick].name}`); }
   else if (d.rent) { S.rules[d.rent] = 'rent'; save(); draw(true); toast('Moved to Rent'); }
   else if (d.notrent) { S.notRent[d.notrent] = 1; save(); draw(true); }
+  else if (d.got) gotRefund(due.filter(r => r.id === d.got));
+  else if (d.gotall) gotRefund(dueGroups().find(g => g.k === d.gotall)?.list || []);
+  else if (d.notdue) {
+    if (demo) return toast('This is sample data');
+    if (await sure('Stop asking about this refund?', 'It will not be taken off your spending. Choose this if the shop paid you another way, such as a gift card.', 'Stop asking') !== 'yes') return;
+    for (const r of dueGroups().find(g => g.k === d.notdue)?.list || []) S.notDue[r.id] = 1;
+    save(); draw(true);
+  }
   else if (d.del) {
     const f = S.files.find(f => f.id === d.del);
     if (f && await sure('Remove this statement?', `${plural(f.n, 'payment')} from ${esc(f.label)} will be removed. You can add the file again later.`, 'Remove') === 'yes') { S.tx = S.tx.filter(t => t.file !== f.id); S.files = S.files.filter(x => x !== f); save(); draw(true); }

@@ -10,12 +10,12 @@ export const MANIFEST = JSON.stringify({
   webapp: { executeAs: 'USER_DEPLOYING', access: 'ANYONE_ANONYMOUS' },
 }, null, 2);
 
-export const script = key => `// Expenses Sorted connector. It can only read mail, and only answers with bank payment alerts, orders and tickets.
+export const script = key => `// Expenses Sorted connector. It can only read mail, and only answers with bank payment alerts, orders, tickets and refunds.
 // The key below is private to you. Do not share this file.
 const KEY = ${JSON.stringify(key)};
 const BANKS = new RegExp(${JSON.stringify('^@(' + BANKS.map(b => b[1]).join('|') + ')')});
 const SHOPS = new RegExp(${JSON.stringify('^@(' + SHOPS + ')$')});
-const SHOP_QUERY = 'from:(swiggy.in OR instamart.in OR zomato.com OR blinkit.com OR zepto.com OR zeptonow.com OR zepto.co.in OR smartbuyoffers.co OR easemytrip.com OR goibibo.com OR makemytrip.com OR goindigo.in OR airindiaexpress.com OR airindia.com OR travel-akasaair.in OR irctc.co.in) subject:(delivered OR payment OR booking OR booked OR order OR ticket OR e-ticket OR invoice OR itinerary) -category:promotions';
+const SHOP_QUERY = '((from:(swiggy.in OR instamart.in OR zomato.com OR blinkit.com OR zepto.com OR zeptonow.com OR zepto.co.in OR smartbuyoffers.co OR easemytrip.com OR goibibo.com OR makemytrip.com OR goindigo.in OR airindiaexpress.com OR airindia.com OR travel-akasaair.in OR irctc.co.in) subject:(delivered OR payment OR booking OR booked OR order OR ticket OR e-ticket OR invoice OR itinerary)) OR (from:(nykaa.com OR nykaafashion.com OR myntra.com OR razorpay.com) subject:(refund OR return))) -category:promotions';
 const WORDS = 'debited OR credited OR spent OR charged OR transaction OR used OR sent OR withdrawn OR refund';
 const SENDERS = 'bank OR bank.in OR hdfcbank.net OR hdfcbank.com OR icicibank.com OR icici.bank.in OR axisbank.com OR sbicard.com OR sbi.co.in OR kotak.com OR idfcfirstbank.com OR indusind.com OR yesbank.in OR rblbank.com OR aubank.in OR federalbank.co.in OR getonecard.app OR americanexpress.com OR sc.com OR hsbc.co.in OR bankofbaroda.com OR bobcard.co.in OR canarabank.com OR pnb.co.in OR unionbankofindia.bank OR bankofindia.co.in OR indianbank.co.in OR dbs.com OR citi.com OR jupiter.money OR sliceit.com OR sib.co.in OR idbi.co.in OR bandhanbank.com';
 
@@ -45,7 +45,7 @@ function doPost(e) {
       if (!orders && !/debited|credited|spent|charge|transaction|used|sent|withdrawn|refund|received/i.test(about)) return;
       mails.push({ id: m.id, at: Number(full.internalDate), from: from, subject: head.subject || '', text: text.slice(0, orders ? 5000 : 1500) });
     });
-    return reply_({ kind: orders ? 'orders' : 'alerts', mails: mails, next: list.nextPageToken || '' });
+    return reply_({ v: 2, kind: orders ? 'orders' : 'alerts', mails: mails, next: list.nextPageToken || '' });
   } catch (err) { return reply_({ error: 'gmail', detail: String(err).slice(0, 200) }); }
 }
 

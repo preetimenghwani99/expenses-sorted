@@ -21,6 +21,12 @@ export function sample(today = new Date()) {
   return tx;
 }
 
+/** A made-up refund that a shop promised but no bank email has shown. */
+export function sampleRefunds(today = new Date()) {
+  const d = new Date(today - 9 * 864e5), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return { a: { shop: 'Myntra', amt: 1180, how: 'upi', by: 'start', date }, b: { shop: 'Myntra', amt: 640, how: 'upi', by: 'start', date } };
+}
+
 /** Made-up orders for some of the payments above, as if their emails had been read. */
 export function sampleOrders(tx) {
   const out = {}, give = (raw, list) => tx.filter(t => t.raw === raw).forEach((t, i) => { const o = list[i % list.length]; if (o) out[t.id] = { area: '', items: [], total: t.amt, at: 0, ...o }; });
