@@ -3,7 +3,7 @@ import { sample, sampleOrders, sampleRefunds } from './sample.js';
 import { readAlert, overlaps, READER } from './alerts.js';
 import { MANIFEST, script } from './connector.js';
 import { readOrder, matchOrders, ORDERS } from './orders.js';
-import { readRefund, matchRefunds } from './refunds.js';
+import { readRefund, matchRefunds, REFUNDS } from './refunds.js';
 
 const $ = s => document.querySelector(s), view = $('#view'), dlg = $('#dlg');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -495,16 +495,22 @@ async function readMail(loud) {
 }
 /** Then the order and ticket emails, which say which restaurant, which groceries and which journey. The payments are complete without them, so a failure waits for next time. */
 async function readOrders(link) {
-  if (link.orders !== ORDERS) { S.orders = {}; Object.assign(link, { orders: ORDERS, ordersLast: 0 }); }
-  const now = new Date(), started = Date.now(), since = link.ordersLast ? link.ordersLast - 3 * 864e5 : +new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  if (link.orders !== ORDERS) { S.orders = {}; Object.assign(link, { orders: ORDERS, ordersLast: 0, ordersAt: null }); }
+  if (link.refunds !== REFUNDS) { S.refunds = {}; Object.assign(link, { refunds: REFUNDS, ordersLast: 0, ordersAt: null }); }
+  const now = new Date(), started = link.ordersAt?.started || Date.now(), since = link.ordersAt?.since || (link.ordersLast ? link.ordersLast - 3 * 864e5 : +new Date(now.getFullYear(), now.getMonth() - 1, 1));
   try {
-    for (let page = '', n = 0; n < 12; n++) {
+    for (let page = link.ordersAt?.page || '', n = 0, waits = 0; n < 40; n++) {
       const r = await (await fetch(link.url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ key: link.key, kind: 'orders', since, page }) })).json();
-      if (S.mail !== link || r.kind !== 'orders') return;   // disconnected, or a script from before orders
+      if (S.mail !== link) return;
+      // Google limits how much mail can be read per minute: wait, then ask for the same page again.
+      if (r.error && /quota|rate limit|too many/i.test(r.detail) && waits++ < 6) { if ($('.pill')) $('.pill').textContent = 'Catching up…'; await new Promise(r => setTimeout(r, 20000)); if (S.mail !== link) return; continue; }
+      if (r.kind !== 'orders') { link.ordersAt = null; return; }   // disconnected, or a script from before orders
       // A newer script can find more kinds of email, so go back over the earlier ones once.
-      if ((r.v || 1) !== (link.script || 1)) { link.script = r.v || 1; link.ordersLast = 0; return readOrders(link); }
+      if ((r.v || 1) !== (link.script || 1)) { link.script = r.v || 1; link.ordersLast = 0; link.ordersAt = null; return readOrders(link); }
       for (const m of r.mails) { const o = readOrder(m), back = readRefund(m); if (o) S.orders[m.id] = o; if (back) S.refunds[m.id] = back; }
-      if (!(page = r.next)) { link.ordersLast = started; return; }
+      waits = 0;
+      if (!(page = r.next)) { link.ordersLast = started; link.ordersAt = null; return; }
+      link.ordersAt = { page, since, started }; save();   // closing the app half way does not start over
     }
   } catch { /* tried again at the next check */ }
 }
@@ -579,7 +585,7 @@ document.addEventListener('change', async e => {
       if (j.v !== 1 || !Array.isArray(j.tx) || !j.tx.every(t => /^\d{4}-\d\d-\d\d$/.test(t.date) && typeof t.raw === 'string' && t.amt > 0)) throw 0;
       if (S.tx.length && !demo && await sure('Replace what is here?', 'The backup will take the place of the payments on this phone.', 'Replace') !== 'yes') return;
       demo = false; S = { ...blank(), ...j, mail: S.mail }; for (const o of [S.rules, S.one]) for (const k in o) if (!CATS[o[k]]) delete o[k];
-      if (S.mail) Object.assign(S.mail, { last: 0, ordersLast: 0, resume: null });   // read the mail again, for what came after the backup
+      if (S.mail) Object.assign(S.mail, { last: 0, ordersLast: 0, ordersAt: null, resume: null });   // read the mail again, for what came after the backup
       save(); month = null; location.hash = '#home'; draw(); toast('Backup loaded'); sync();
     } catch { toast('That file is not an Expenses Sorted backup.'); }
   }
