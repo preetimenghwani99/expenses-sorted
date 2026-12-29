@@ -21,7 +21,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 // ---------- saved data (this phone only) ----------
 const KEY = 'paisa-trail'; // the app's first name: changing this would lose everyone's saved payments
 const blank = () => ({ v: 1, tx: [], rules: {}, one: {}, files: [], notRent: {}, notes: {}, limit: 0, orders: {}, refunds: {}, notDue: {}, split: {}, mail: null });
-let S = blank(), demo = false, month = null, pieBy = 'daily', by = 'place', find = '', came = '#home';
+let S = blank(), demo = false, month = null, pieBy = 'all', by = 'place', find = '', came = '#home';
 try { S = { ...blank(), ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { /* unreadable or blocked storage: start empty */ }
 function save() {
   if (demo) return true;
@@ -144,7 +144,7 @@ function view_() {
   return { all, split, daily, in_, list, cats, of: sum(cats.map(c => ({ amt: c.sum }))) };
 }
 const boxes = (cats, list, of) => `<div class="boxes">${cats.map(c => { const names = group(list.filter(t => t.cat === c.k), t => t.key).slice(0, 2).map(x => x.name).join(', '); return `<a href="#cat-${c.k}" style="--c:${CATS[c.k].color}"><i>${CATS[c.k].icon}</i><em>${share(c.sum, of)}</em><span>${esc(CATS[c.k].name)}</span><b>${inr(c.sum)}</b><small>${esc(names)}</small></a>`; }).join('')}</div>`;
-const seg = v => v.split ? `<div class="seg" role="group" aria-label="What to show"><button data-pie="daily" aria-pressed="${v.daily}">Everyday</button><button data-pie="all" aria-pressed="${!v.daily}">With rent & family</button></div>` : '';
+const seg = v => v.split ? `<div class="seg" role="group" aria-label="What to show"><button data-pie="all" aria-pressed="${!v.daily}">Total</button><button data-pie="daily" aria-pressed="${v.daily}">Without rent & family</button></div>` : '';
 /** The monthly limit is for everyday spending, because rent and family do not change from day to day. */
 function limitCard(all) {
   if (month === 'all') return '';
@@ -177,8 +177,8 @@ const screens = {
   home() {
     const v = view_(), { all, list, cats, of } = v, prev = comparable(), diff = prev && sum(list) - sum(prev.rows.filter(v.in_)), now = month === localIso().slice(0, 7);
     const places = group(list, t => t.key).filter(p => p.sum > 0).slice(0, 3), todo = unsorted(), skipped = inMonth().filter(t => t.skip), guess = rentGuesses(rows.filter(t => !t.skip)).filter(g => !S.notRent[g.key])[0];
-    const back = list.filter(t => t.amt < 0), aside = sum(all) - sum(list), few = cats.length > 7 ? cats.slice(0, 6) : cats;
-    return `<header class="hero home"><div>${monthPicker()}${syncPill()}</div><p>${v.daily ? 'Everyday spending' : 'You have spent'}${now ? ' so far' : ''}</p><h1>${inr(sum(list))}</h1>${diff ? `<p class="vs">${inr(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than ${prev.label}</p>` : ''}${v.daily && aside > 0 ? `<p class="vs">Rent and family: ${inr(aside)} more</p>` : ''}${back.length ? `<a class="came" href="#back">${inr(-sum(back))} came back to you, already taken off →</a>` : ''}</header>${demoNote()}
+    const back = list.filter(t => t.amt < 0), apart = sum(all.filter(t => APART.includes(t.cat))), few = cats.length > 7 ? cats.slice(0, 6) : cats;
+    return `<header class="hero home"><div>${monthPicker()}${syncPill()}</div><p>${v.daily ? 'Spent without rent and family' : 'Total spent'}${now ? ' so far' : ''}</p><h1>${inr(sum(list))}</h1>${diff ? `<p class="vs">${inr(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than ${prev.label}</p>` : ''}${v.split && apart > 0 ? `<p class="vs">${v.daily ? `Rent and family: ${inr(apart)} more` : `Rent and family ${inr(apart)}, everything else ${inr(sum(all) - apart)}`}</p>` : ''}${back.length ? `<a class="came" href="#back">${inr(-sum(back))} came back to you, already taken off →</a>` : ''}</header>${demoNote()}
       ${seg(v)}${limitCard(all)}
       ${cats.length ? `<section><h2>Where it went</h2>${pie(cats, of)}${boxes(few, list, of)}${few.length < cats.length ? `<a class="btn plain" href="#cats">See all ${cats.length} categories</a>` : ''}</section>` : '<p class="empty">No spending in this month.</p>'}
       ${guess ? `<div class="ask"><p><b>Is ${esc(guess.name)} your landlord?</b> You pay them about ${inr(guess.amt)} every month.</p><button class="btn" data-rent="${esc(guess.key)}">Yes, it's rent</button><button class="btn plain" data-notrent="${esc(guess.key)}">No</button></div>` : ''}
