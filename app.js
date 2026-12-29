@@ -234,7 +234,7 @@ const screens = {
   skipped: () => `${top('Not counted as spending')}<div class="pad">${monthPicker()}</div><section><p class="lead">These moved money without spending it, or appear twice. Tap one to see more.</p><ol class="rows">${inMonth().filter(t => t.skip).map(pay).join('')}</ol></section>`,
 
   connect() {
-    if (S.mail?.url) return `${top('Gmail connection', '#add')}<section><div class="res"><p class="ok">✓ Connected</p><p id="prog">${syncing || S.mail.resume ? progress() : S.mail.last ? `Last checked ${ago(S.mail.last)}. ${plural(S.tx.filter(t => t.via === 'mail').length, 'payment')} picked up.` : 'Not checked yet.'}</p>${S.mail.error ? `<p class="warn">${esc(S.mail.error)}</p>` : ''}</div>
+    if (S.mail?.url) return `${top('Gmail connection', '#add')}<section><div class="res"><p class="ok">✓ Connected</p><p id="prog">${checked()}</p>${S.mail.error ? `<p class="warn">${esc(S.mail.error)}</p>` : ''}</div>
       <button class="btn" data-act="sync">Check now</button></section>
       ${accounts().length ? `<section><h2>Accounts found</h2><p class="lead">Missing one? Turn on email alerts for it in that bank's app.</p><ul class="files">${accounts().map(a => `<li><span><b>${esc(a.k)}</b><small>${plural(a.n, 'alert')}</small></span></li>`).join('')}</ul></section>` : ''}
       ${S.mail.unread?.length ? `<section><h2>Emails I could not read</h2><p class="lead">These look like payments, but I could not tell who was paid. They are not counted.</p><ul class="files">${S.mail.unread.slice(0, 20).map(u => `<li><span><b>${esc(u.subject)}</b><small>${esc(u.from)} · ${dayName(u.date)}</small></span></li>`).join('')}</ul></section>` : ''}
@@ -439,16 +439,26 @@ async function drawQr() {
   try { const { default: qr } = await import('./vendor/qrcode.js'), q = qr(0, 'M'); q.addData((/^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? HOME : new URL('./', location.href).href) + '#link-' + linkCode(350)); q.make(); const box = $('#qr'); if (box) box.innerHTML = q.createSvgTag({ cellSize: 5, margin: 16, scalable: true }); } catch { /* the copy button still works */ }
 }
 
-let syncing = false;
+let syncing = false, tried = 0, touched = Date.now(), stale = false;   // stale: something new was saved while a form was open
 /** Asks the owner's script for new bank alerts and adds the payments in them. */
-function sync(loud) {
+function sync(loud, auto) {
   // One tab at a time, so two open copies do not both read the mail.
-  return navigator.locks ? navigator.locks.request('paisa-sync', { ifAvailable: true }, lock => lock ? readMail(loud) : loud && toast('Already checking in another tab.')) : readMail(loud);
+  return navigator.locks ? navigator.locks.request('paisa-sync', { ifAvailable: true }, lock => lock ? readMail(loud, auto) : loud && toast('Already checking in another tab.')) : readMail(loud, auto);
 }
 const progress = () => `Reading your bank emails: ${plural(S.tx.filter(t => t.via === 'mail').length, 'payment')} so far. The first time takes about five minutes, so keep this open.`;
-async function readMail(loud) {
+const checked = () => syncing || S.mail.resume ? progress() : S.mail.last ? `Last checked ${ago(S.mail.last)}. ${plural(S.tx.filter(t => t.via === 'mail').length, 'payment')} picked up.` : 'Not checked yet.';
+/** Shows what is new, unless the owner is filling something in; then it waits. Otherwise only the time of the last check changes. */
+function settle() {
+  // A month list stays selected long after it was used, so it only holds things up for half a minute.
+  const on = document.activeElement?.tagName, busy = dlg.open || on === 'INPUT' || (on === 'SELECT' && Date.now() - touched < 3e4);
+  if (stale && !busy) { stale = false; return draw(true); }
+  const pill = $('.pill'), now = syncPill(), p = $('#prog');
+  if (pill && now && pill.outerHTML !== now) pill.outerHTML = now;
+  if (p && S.mail?.url && p.textContent !== checked()) p.textContent = checked();
+}
+async function readMail(loud, auto) {
   if (syncing || demo || !S.mail?.url) return;
-  syncing = true; const link = S.mail;
+  syncing = true; tried = Date.now(); const link = S.mail;
   if ($('.pill')) $('.pill').textContent = 'Checking…'; else if (loud) toast('Checking your bank alerts…');
   // Reading has improved since these were read: read them again. Their ids stay the same, so your own sorting is kept.
   if (link.reader === 5 && READER === 6) Object.assign(link, { reader: 6, last: 0, resume: null });   // only a new bank address: keep what is here
@@ -484,12 +494,14 @@ async function readMail(loud) {
       if (!page) break;
     }
     link.last = started;
-    await readOrders(link);
+    // The repeat checks read order emails only when a payment came in, or every 15 minutes, to stay inside Google's daily limits.
+    if (!auto || added || link.ordersAt || link.orders !== ORDERS || link.refunds !== REFUNDS || Date.now() - (link.ordersLast || 0) > 9e5) { await readOrders(link); stale = true; }
   } catch (e) { error = e.message; }
   finally { syncing = false; }
   link.error = error; save();
   if (added && (loud || month === null)) month = null;
-  if (!dlg.open && document.activeElement?.tagName !== 'INPUT') draw(true);
+  if (!auto || added) stale = true;
+  settle();
   if (error ? loud : loud || added) toast(error || (added ? plural(added, 'new payment') + ' added' : 'You are up to date'));
   return !error;
 }
@@ -594,9 +606,15 @@ document.addEventListener('input', e => { if (e.target.id === 'find') { find = e
 addEventListener('hashchange', () => location.hash.startsWith('#link-') ? arrive() : draw());
 // Another tab saved something: show it here too, so an older copy never overwrites it.
 addEventListener('storage', e => { if (e.key === KEY && !demo && !syncing) { try { S = { ...blank(), ...JSON.parse(e.newValue || '{}') }; } catch { return; } if (!dlg.open && document.activeElement?.tagName !== 'INPUT') draw(true); } });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - (S.mail?.last || 0) > 12e4) sync(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; touched = Date.now(); if (Date.now() - (S.mail?.last || 0) > 12e4) sync(); });
 
-setInterval(() => { if (!document.hidden && !syncing && $('.pill')) $('.pill').outerHTML = syncPill(); }, 6e4);
+// While the app is on screen, look for new mail every two minutes. After half an hour untouched it rests until the next tap or scroll.
+for (const e of ['pointerdown', 'keydown', 'scroll']) addEventListener(e, () => { touched = Date.now(); }, { passive: true });
+setInterval(() => {
+  if (document.hidden || syncing) return;
+  settle();
+  if (Date.now() - Math.max(S.mail?.last || 0, tried) >= 12e4 && Date.now() - touched < 18e5) sync(false, true);
+}, 1e4);
 
 draw();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
