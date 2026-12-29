@@ -63,7 +63,7 @@ export function matchOrders(tx, orders) {
     let best = null, gap = Infinity;
     for (const t of tx) {
       if (t.dir !== 'out' || taken.has(t.id) || !(FITS[o.kind]?.test(t.raw) || (o.total > 0 && !part && /^ecom@/i.test(t.raw)))) continue;   // ecom@: the bank did not name the shop
-      if (part ? t.amt >= o.total || t.amt < o.total * .6 : o.total > 0 && Math.abs(t.amt - o.total) > 1) continue;
+      if (part ? t.amt >= o.total || t.amt < o.total * .6 : o.total > 0 && Math.abs(t.amt - o.total) > (o.kind === 'grocery' ? 1.5 : 1)) continue;   // Instamart may round the bill down by a rupee or so
       const hours = (o.at - when(t)) / 36e5, slack = t.time ? 0 : 13;
       if (part && (!t.time || Math.abs(hours) > .25)) continue;
       // Some banks send their alert hours late, which is safe to allow when the amount is the same.
@@ -73,4 +73,14 @@ export function matchOrders(tx, orders) {
     if (best) { taken.add(best.id); out[best.id] = o; }
   }
   return out;
+}
+
+/** Every item in these payments' orders, the same thing bought twice counted together, dearest first. */
+export function itemsIn(list) {
+  const all = new Map();
+  for (const t of list) for (const i of t.order?.items || []) {
+    const k = i.n.toLowerCase(), was = all.get(k) || { n: i.n, q: 0, amt: 0, dates: [] };
+    was.q += i.q; was.amt += i.amt; was.dates.push(t.date); all.set(k, was);
+  }
+  return [...all.values()].map(i => ({ ...i, dates: [...new Set(i.dates)].sort().reverse() })).sort((a, b) => b.amt - a.amt);
 }

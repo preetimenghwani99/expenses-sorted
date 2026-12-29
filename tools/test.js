@@ -71,7 +71,7 @@ ov = overlaps([mk('a', { mandate: true, amt: 1499 }), mk('b', { amt: 1499 }), mk
 assert.deepEqual([...ov.dup], ['a']);
 console.log('Alert checks passed');
 
-const { readOrder, matchOrders } = await import('../orders.js');
+const { readOrder, matchOrders, itemsIn } = await import('../orders.js');
 const om = (id, from, subject, text, when) => ({ id, from, subject, text, at: Date.parse(when + ':00+05:30') });
 const mails = [
   om('f', 'Swiggy <noreply@swiggy.in>', 'Your Swiggy order was successfully delivered', '₹5 saved with Swiggy\nORDER JOURNEY\nTest Foods\nSome Road\nBILL DETAILS\nVeg Thali x1\n₹150\nLime Soda x2\n₹1,210\nRestaurant Packaging\n₹30\nDiscount Applied (A)\n- ₹20.00\nPaid Via Credit/Debit card\n₹365\nDisclaimer', '2026-06-10T20:55'),
@@ -95,6 +95,10 @@ assert.equal(one({ kind: 'food', total: 300 }, pt('no', '2026-06-10', '12:50', '
 assert.equal(one({ kind: 'grocery', total: 300 }, pt('unnamed', '2026-06-10', '12:50', 'ecom@icici', 300)), 'unnamed');
 assert.equal(identify('1234@okaxis', 'upi').name, 'UPI ID 1234@okaxis');
 assert.deepEqual([identify('TFS SAMPLE AIRPORT SER', 'card').cat, identify('SAMPLE ART OF INDIA', 'card').cat, identify("Domino's Pizza", 'card').name], ['travel', 'shopping', "Domino's"]);
+assert.equal(one({ kind: 'grocery', total: 200.06 }, pt('round', '2026-06-10', '12:50', 'SWIGGY INSTAMART', 199)), 'round');
+assert.equal(one({ kind: 'grocery', total: 202 }, pt('no', '2026-06-10', '12:50', 'SWIGGY INSTAMART', 199)), '');
+assert.deepEqual(itemsIn([{ date: '2026-06-10', order: { items: [{ n: 'Brown Bread', q: 1, amt: 40 }, { n: 'Rice', q: 1, amt: 70 }] } }, { date: '2026-06-12', order: { items: [{ n: 'brown bread', q: 2, amt: 80 }] } }, { date: '2026-06-13' }]),
+  [{ n: 'Brown Bread', q: 3, amt: 120, dates: ['2026-06-12', '2026-06-10'] }, { n: 'Rice', q: 1, amt: 70, dates: ['2026-06-10'] }]);
 console.log('Order checks passed');
 
 // Refund emails: made-up shops' wording, amounts and dates.

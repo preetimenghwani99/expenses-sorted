@@ -2,7 +2,7 @@ import { CATS, identify, bought, typeOf, keyOf, readStatement, readCsv, withIds,
 import { sample, sampleOrders, sampleRefunds } from './sample.js';
 import { readAlert, overlaps, READER } from './alerts.js';
 import { MANIFEST, script } from './connector.js';
-import { readOrder, matchOrders, ORDERS } from './orders.js';
+import { readOrder, matchOrders, itemsIn, ORDERS } from './orders.js';
 import { readRefund, matchRefunds, REFUNDS } from './refunds.js';
 
 const $ = s => document.querySelector(s), view = $('#view'), dlg = $('#dlg');
@@ -205,10 +205,10 @@ const screens = {
   cat(k) {
     if (!CATS[k]) return screens.home();
     const list = spent().filter(t => t.cat === k), total = sum(list), places = group(list, t => t.key), c = CATS[k];
-    const byAmount = [...list].sort((a, b) => b.amt - a.amt);
+    const byAmount = [...list].sort((a, b) => b.amt - a.amt), listed = list.some(t => t.order?.items.length), show = by === 'items' && !listed ? 'place' : by;
     return `<header class="hero cat" style="--c:${c.color}"><div><a href="${came}" aria-label="Back">←</a>${monthPicker()}</div><h1><em>${c.icon} ${esc(c.name)}</em>${inr(total)}</h1><p>${!places.length ? 'No payments' : 'You paid '}${!places.length ? '' : places.length === 1 ? 'one person or shop' : `${places.length} people and shops`}</p></header>${demoNote()}
-      ${list.length ? `<div class="seg" role="group" aria-label="List by"><button data-by="place" aria-pressed="${by === 'place'}">Who I paid</button><button data-by="pay" aria-pressed="${by === 'pay'}">Every payment</button></div>
-      <section><p class="lead">Biggest first</p><ol class="rows">${by === 'place' ? places.map(p => payeeRow(p, places[0].sum, list)).join('') : byAmount.map(pay).join('')}</ol></section>` : '<p class="empty">Nothing here for this month.</p>'}`;
+      ${list.length ? `<div class="seg" role="group" aria-label="List by">${listed ? `<button data-by="items" aria-pressed="${show === 'items'}">What I bought</button>` : ''}<button data-by="place" aria-pressed="${show === 'place'}">Who I paid</button><button data-by="pay" aria-pressed="${show === 'pay'}">Every payment</button></div>
+      ${show === 'items' ? basket(list) : `<section><p class="lead">Biggest first</p><ol class="rows">${show === 'place' ? places.map(p => payeeRow(p, places[0].sum, list)).join('') : byAmount.map(pay).join('')}</ol></section>`}` : '<p class="empty">Nothing here for this month.</p>'}`;
   },
 
   place(k) {
@@ -319,6 +319,12 @@ function splitLink() {
   // Without the app, or if it does not take the link, Android shows it in the Play Store, which has an Open button.
   if (/Android/i.test(ua)) return `intent://secure.splitwise.com/applinks/#Intent;scheme=https;package=com.Splitwise.SplitwiseMobile;S.browser_fallback_url=${encodeURIComponent('https://play.google.com/store/apps/details?id=com.Splitwise.SplitwiseMobile')};end`;
   return /iPhone|iPad/i.test(ua) ? 'https://secure.splitwise.com/applinks/' : 'https://secure.splitwise.com/';
+}
+/** Everything bought in a category, and the payments whose shop did not email a list. */
+function basket(list) {
+  const items = itemsIn(list), known = list.filter(t => t.order?.items.length), rest = list.filter(t => !t.order?.items.length && t.amt > 0);
+  return `<section><h2>${plural(items.length, 'thing')} you bought</h2><p class="lead">From ${plural(known.length, 'order')} worth ${inr(sum(known))}. Prices are before discounts, delivery and fees.</p><ul class="bill">${items.map(i => `<li><span>${i.q > 1 ? i.q + ' × ' : ''}${esc(i.n)}<small>${i.dates.length > 1 ? `${i.dates.length} times, last on ` : ''}${esc(dayName(i.dates[0]))}</small></span><b>${inr(i.amt)}</b></li>`).join('')}</ul></section>
+    ${rest.length ? `<section><h2>No item list</h2><p class="lead">${plural(rest.length, 'payment')}, ${inr(sum(rest))}. No email listing the items was found for these. Tap one to add a note.</p><ol class="rows">${rest.sort((a, b) => b.amt - a.amt).map(pay).join('')}</ol></section>` : ''}`;
 }
 const splitButton = t => !canSplit(t) ? '' : `<a class="btn split" data-split="${esc(t.id)}" href="${esc(splitLink())}" ${/Android/i.test(navigator.userAgent) ? '' : 'target="_blank" rel="noopener noreferrer"'}>${S.split[t.id] ? 'Open Splitwise again' : 'Add to Splitwise'}<small>Copies “${esc(splitText(t))}” for you to paste</small></a>${S.split[t.id] ? '<button class="btn plain" value="unsplit">Remove the Splitwise tick</button>' : ''}`;
 dlg.addEventListener('click', e => {

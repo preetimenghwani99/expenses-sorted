@@ -175,6 +175,7 @@ dialog h3 { margin: 14px 0 2px; font-size: 17px; }
 .bill { list-style: none; padding: 10px 14px; border-radius: 16px; background: var(--card); }
 .bill li { display: flex; justify-content: space-between; gap: 14px; padding: 5px 0; }
 .bill span { overflow-wrap: anywhere; }
+.bill small { display: block; opacity: .75; }
 .btn.split { background: #1CC29F; color: var(--dark); }
 .rows .lead .btn { justify-content: center; margin-top: 10px; }
 .rows .lead .btn::after { content: none; }
